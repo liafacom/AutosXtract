@@ -132,8 +132,9 @@ against 4.44" without the hardware behind it is not falsifiable, and the reader
 is right to ignore it. The reference environment is
 `docs/architecture.md`'s "The machine every number was measured on": 2 × Xeon
 E5-2699 v3 (72 logical cores, dual socket, Debian 13) for everything on Linux,
-and a fanless MacBook Air M5 for Vision. No discrete GPU and no CUDA path
-anywhere in the package — except Apple Vision, which runs on the Neural Engine
+and a fanless MacBook Air M5 for Vision. No discrete GPU behind any number
+in the package. A CUDA path exists (`PaddleEngine(providers=["CUDAExecutionProvider", ...])`
+with `onnxruntime-gpu`), but nothing here was measured on it — except Apple Vision, which runs on the Neural Engine
 and is exactly why "everything was measured on CPU" is the convenient sentence
 and the wrong one. A number measured elsewhere names its own machine on the spot.
 

@@ -72,6 +72,59 @@ def test_providers_are_configurable():
     assert e._engine_config()["providers"][0] == "CoreMLExecutionProvider"
 
 
+def test_providers_reach_rapidocr():
+    """``providers`` used to be read only by paddleocr: rapidocr ran on CPU."""
+    e = PaddleEngine(providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+    assert e._rapidocr_provider_params() == {"EngineConfig.onnxruntime.use_cuda": True}
+
+
+def test_cpu_only_adds_nothing_to_rapidocr():
+    assert PaddleEngine()._rapidocr_provider_params() == {}
+    assert PaddleEngine(providers=["CPUExecutionProvider"])._rapidocr_provider_params() == {}
+
+
+def test_an_unknown_provider_is_refused_not_dropped():
+    with pytest.raises(ValueError, match="TensorrtExecutionProvider"):
+        PaddleEngine(providers=["TensorrtExecutionProvider"])._rapidocr_provider_params()
+
+
+def test_providers_reach_the_crop_recogniser(monkeypatch):
+    """Layer 2 builds its own rapidocr; it must run where the main one runs."""
+    seen: list[dict] = []
+
+    class FakeRapid:
+        def __init__(self, params=None):
+            seen.append(params or {})
+
+    module = types.ModuleType("rapidocr")
+    module.RapidOCR = FakeRapid
+    monkeypatch.setitem(sys.modules, "rapidocr", module)
+    e = PaddleEngine(providers=["CUDAExecutionProvider"], download_if_missing=False)
+    e._model = ("rapidocr", object())
+    e._recognizer()
+    assert seen and seen[0].get("EngineConfig.onnxruntime.use_cuda") is True
+
+
+@pytest.mark.parametrize(
+    ("available", "note"),
+    [
+        (["CUDAExecutionProvider", "CPUExecutionProvider"], " on CUDA"),
+        (["CPUExecutionProvider"], " on CPU (CUDA requested, not available)"),
+    ],
+)
+def test_the_device_is_in_the_provenance(monkeypatch, available, note):
+    """A fallback to CPU is fine; a SILENT fallback to CPU is not."""
+    module = types.ModuleType("onnxruntime")
+    module.get_available_providers = lambda: available
+    monkeypatch.setitem(sys.modules, "onnxruntime", module)
+    e = PaddleEngine(providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+    assert e._rapidocr_device_note() == note
+
+
+def test_no_accelerator_requested_no_note():
+    assert PaddleEngine()._rapidocr_device_note() == ""
+
+
 def test_threads_reach_the_engine():
     assert PaddleEngine(threads=8)._engine_config()["intra_op_num_threads"] == 8
 

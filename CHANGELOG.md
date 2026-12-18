@@ -47,6 +47,21 @@ generated list is the *receipt*. The whole procedure is in `RELEASING.md`.
   the page grain splitting `text` on blank lines, which misplaces every page
   after a blank one and cuts a page whose own text contains a blank line.
 
+### Fixed
+
+- `PaddleEngine(providers=...)` now reaches the **rapidocr** backend, the one
+  most installs get. It used to be read only by the paddleocr backend, so
+  `providers=["CUDAExecutionProvider", ...]` was accepted and the OCR ran on CPU
+  anyway — the same accepted-and-ignored defect `quantized` had. The list is
+  translated into rapidocr's `use_cuda` / `use_dml` / `use_cann` / `use_coreml`
+  switches, for the main instance and for the Layer 2 crop recogniser alike. A
+  provider rapidocr cannot enable is refused (the engine reports itself
+  unavailable with the reason) instead of being dropped. When the accelerator
+  is asked for but onnxruntime cannot offer it (`onnxruntime` instead of
+  `onnxruntime-gpu`, no driver), rapidocr still falls back to CPU, and the
+  provenance now says so: `PP-OCRv6 tiny on CPU (CUDA requested, not available)`.
+  No throughput on a GPU was measured for this entry.
+
 ## [0.6.0] — 2026-09-02
 
 A review pass over the whole tree. Every entry below is a case where the code

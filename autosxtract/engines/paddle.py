@@ -47,6 +47,16 @@ from autosxtract.types import Line, Page
 #: parameters). ``tiny`` is the library default.
 TIERS = ("tiny", "small", "medium")
 
+#: onnxruntime execution provider -> the ``rapidocr`` switch that enables it.
+#: ``rapidocr`` builds its provider list from these switches and ignores a raw
+#: ``providers`` list, so this is the only way an accelerator reaches it.
+_RAPIDOCR_PROVIDERS = {
+    "CUDAExecutionProvider": "use_cuda",
+    "DmlExecutionProvider": "use_dml",
+    "CANNExecutionProvider": "use_cann",
+    "CoreMLExecutionProvider": "use_coreml",
+}
+
 
 @register(
     name="paddle",
@@ -160,9 +170,59 @@ class PaddleEngine(OCREngine):
     def _load_rapidocr(self):
         from rapidocr import RapidOCR
 
-        params = self._rapidocr_params()
+        params = self._rapidocr_all_params()
         engine = RapidOCR(params=params) if params else RapidOCR()
+        self.model_in_use += self._rapidocr_device_note()
         return ("rapidocr", engine)
+
+    def _rapidocr_all_params(self) -> dict:
+        """Model paths plus execution providers, as ``rapidocr`` spells them."""
+        return {**self._rapidocr_params(), **self._rapidocr_provider_params()}
+
+    def _rapidocr_provider_params(self) -> dict:
+        """Translate ``providers`` into ``rapidocr``'s ``use_*`` switches.
+
+        ``providers`` used to reach ONLY the paddleocr backend. With rapidocr —
+        the backend most installs actually get — it was accepted and ignored,
+        and the OCR ran on CPU whatever the caller asked for: the same defect
+        ``quantized`` had. An unknown provider is refused, not dropped.
+        """
+        params: dict = {}
+        for provider in self.providers or ():
+            if provider == "CPUExecutionProvider":
+                continue
+            switch = _RAPIDOCR_PROVIDERS.get(provider)
+            if switch is None:
+                supported = ", ".join(["CPUExecutionProvider", *_RAPIDOCR_PROVIDERS])
+                raise ValueError(
+                    f"provider {provider!r} is not supported by the rapidocr "
+                    f"backend; use one of: {supported}"
+                )
+            params[f"EngineConfig.onnxruntime.{switch}"] = True
+        return params
+
+    def _rapidocr_device_note(self) -> str:
+        """Where the model will run, for the provenance.
+
+        ``rapidocr`` falls back to CPU on its own when an accelerator is asked
+        for and onnxruntime cannot offer it (``onnxruntime`` instead of
+        ``onnxruntime-gpu``, no driver). Degrading is right; degrading without
+        saying so is not — the note makes the fallback visible.
+        """
+        wanted = [p for p in self.providers or () if p != "CPUExecutionProvider"]
+        if not wanted:
+            return ""
+        try:
+            import onnxruntime
+
+            available = set(onnxruntime.get_available_providers())
+        except Exception:  # the note must not break loading
+            available = set()
+        for provider in wanted:
+            if provider in available:
+                return f" on {provider.removesuffix('ExecutionProvider')}"
+        names = ", ".join(p.removesuffix("ExecutionProvider") for p in wanted)
+        return f" on CPU ({names} requested, not available)"
 
     def _rapidocr_params(self) -> dict:
         """Point ``rapidocr`` at the v6 tiny weights, if they exist.
@@ -381,7 +441,7 @@ class PaddleEngine(OCREngine):
             else:
                 from rapidocr import RapidOCR
 
-                params = self._rapidocr_params()
+                params = self._rapidocr_all_params()
                 self._crop_rec = RapidOCR(params=params) if params else RapidOCR()
         except Exception:
             self._crop_rec = False
